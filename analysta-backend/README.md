@@ -1,97 +1,228 @@
-# Analysta backend
+# Analysta Backend
 
-FastAPI + PostgreSQL + Celery/Redis backend for Analysta. This is what a real
-deployment needs behind the frontend prototype: real accounts, a database,
-async file processing, and an Anthropic API key that never touches the browser.
+**FastAPI + PostgreSQL + Celery/Redis backend for Analysta, an AI-powered data analysis platform.**
+
+Analysta allows users to upload CSV/XLSX datasets, automatically profile their data, and generate AI-powered insights using Anthropic Claude.
+
+The backend provides authentication, dataset management, asynchronous processing, AI insight generation, and dataset sharing through a REST API.
 
 ## Architecture
 
+```text
+Client
+  │
+  ▼
+FastAPI
+  │
+  ├── PostgreSQL
+  │     └── Users, datasets, profiles, insights
+  │
+  └── Redis
+        │
+        ▼
+      Celery Worker
+        │
+        ├── Pandas → Data Profiling
+        │
+        └── Claude API → AI Insights
 ```
-Client ──▶ FastAPI (app/main.py)
-              │
-              ├─▶ PostgreSQL   (users, datasets, profiles, insights)
-              │
-              └─▶ Celery task queued via Redis
-                        │
-                        ├─▶ worker: pandas profiling (app/tasks.py, app/profiling.py)
-                        └─▶ worker: Claude API call for insights (app/ai_insights.py)
+
+Long-running operations are processed asynchronously using **Celery + Redis**, keeping API requests fast and responsive.
+
+### Dataset Processing
+
+```text
+Upload Dataset
+      ↓
+POST /datasets
+      ↓
+Save File + Queue Task
+      ↓
+Return "pending"
+      ↓
+Celery Worker
+      ↓
+Pandas Profiling
+      ↓
+Update Database
+      ↓
+"ready" / "failed"
 ```
 
-Uploads are processed **off the request path**. `POST /datasets` saves the
-file and returns immediately with `status: "pending"`; a Celery worker picks
-it up, profiles it, and flips the status to `"ready"` (or `"failed"`). The
-client polls `GET /datasets/{id}` (or `GET /datasets`) to see when it's done.
-Insight generation works the same way via `insights_status`.
+### AI Insight Generation
 
-## Run it
+```text
+POST /datasets/{id}/insights
+          ↓
+      Celery Task
+          ↓
+  Dataset Profile
+          ↓
+    Claude API
+          ↓
+   Generated Insights
+          ↓
+      PostgreSQL
+```
 
-**With Docker (recommended):**
+## Features
+
+* 🔐 JWT authentication with bcrypt password hashing
+* 👤 User accounts and protected resources
+* 📊 CSV/XLSX dataset uploads
+* 🧮 Automated data profiling using Pandas
+* 🤖 AI-powered insights using Anthropic Claude
+* ⚡ Asynchronous processing with Celery
+* 🔄 Redis task queue
+* 🗄️ PostgreSQL persistence
+* 🔗 Public read-only dataset sharing
+* 🐳 Docker & Docker Compose
+* 📚 Interactive Swagger/OpenAPI documentation
+* 📈 Scalable worker-based architecture
+
+## API
+
+### Authentication
+
+| Method | Endpoint         | Auth | Description           |
+| ------ | ---------------- | ---- | --------------------- |
+| POST   | `/auth/register` | No   | Create an account     |
+| POST   | `/auth/login`    | No   | Login and receive JWT |
+| GET    | `/auth/me`       | Yes  | Get current user      |
+
+### Datasets
+
+| Method | Endpoint                  | Auth | Description                 |
+| ------ | ------------------------- | ---- | --------------------------- |
+| POST   | `/datasets`               | Yes  | Upload CSV/XLSX             |
+| GET    | `/datasets`               | Yes  | List user datasets          |
+| GET    | `/datasets/{id}`          | Yes  | Dataset details and results |
+| DELETE | `/datasets/{id}`          | Yes  | Delete dataset              |
+| POST   | `/datasets/{id}/insights` | Yes  | Generate AI insights        |
+| POST   | `/datasets/{id}/share`    | Yes  | Create/fetch share code     |
+
+### Sharing & Billing
+
+| Method | Endpoint           | Auth | Description          |
+| ------ | ------------------ | ---- | -------------------- |
+| GET    | `/share/{code}`    | No   | Public dataset view  |
+| GET    | `/billing/plans`   | No   | List plans           |
+| POST   | `/billing/upgrade` | Yes  | Change plan (mocked) |
+
+## Tech Stack
+
+**Backend**
+
+* Python
+* FastAPI
+* SQLAlchemy
+* PostgreSQL
+
+**AI & Data**
+
+* Pandas
+* Anthropic Claude API
+
+**Background Processing**
+
+* Celery
+* Redis
+
+**Security**
+
+* JWT
+* bcrypt
+* Environment-based secrets
+
+**Infrastructure**
+
+* Docker
+* Docker Compose
+
+## Getting Started
+
+### Docker — Recommended
 
 ```bash
-cp .env.example .env   # then fill in ANTHROPIC_API_KEY and JWT_SECRET
+cp .env.example .env
+```
+
+Add your configuration:
+
+```env
+ANTHROPIC_API_KEY=your_api_key
+JWT_SECRET=your_secret
+```
+
+Start the application:
+
+```bash
 docker compose up --build
 ```
 
-API is at `http://localhost:8000`, docs at `http://localhost:8000/docs`.
+API:
 
-**Without Docker:**
-
-```bash
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-
-# You'll need Postgres and Redis running locally, matching the URLs in .env
-uvicorn app.main:app --reload            # terminal 1
-celery -A app.celery_app worker --loglevel=info   # terminal 2
+```text
+http://localhost:8000
 ```
 
-## API summary
+Swagger documentation:
 
-| Method | Path                          | Auth | Purpose                                |
-|--------|-------------------------------|------|-----------------------------------------|
-| POST   | `/auth/register`              | no   | Create an account, returns a JWT        |
-| POST   | `/auth/login`                 | no   | Log in, returns a JWT                   |
-| GET    | `/auth/me`                    | yes  | Current user                            |
-| POST   | `/datasets`                   | yes  | Upload a CSV/XLSX, queues processing    |
-| GET    | `/datasets`                   | yes  | List your datasets                      |
-| GET    | `/datasets/{id}`               | yes  | Full detail incl. profile + insights    |
-| DELETE | `/datasets/{id}`               | yes  | Delete a dataset and its file           |
-| POST   | `/datasets/{id}/insights`      | yes  | Queue AI insight generation             |
-| POST   | `/datasets/{id}/share`         | yes  | Create/fetch a share code               |
-| GET    | `/share/{code}`                | no   | Public read-only view of a dataset      |
-| GET    | `/billing/plans`               | no   | List plan tiers                         |
-| POST   | `/billing/upgrade`             | yes  | Mock plan change (see note below)       |
+```text
+http://localhost:8000/docs
+```
 
-Interactive docs (Swagger) are auto-generated at `/docs` once the server is running.
+### Without Docker
 
-## What's mocked vs. real
+```bash
+python -m venv venv
+source venv/bin/activate
 
-- **Real:** auth (JWT + bcrypt), Postgres persistence, async file processing
-  via Celery, server-side Anthropic API calls, share-code lookups.
-- **Mocked:** billing. `POST /billing/upgrade` just writes the plan to the
-  database — no Stripe integration. `app/routers/billing.py` has a comment
-  outlining exactly what to add (Checkout Session + webhook handler).
-- **Simplified:** local disk storage instead of S3 (`app/storage.py` is a
-  small, swappable module), and `Base.metadata.create_all` on startup instead
-  of Alembic migrations — fine for getting started, but set up Alembic
-  before you have real user data you can't afford to lose.
+pip install -r requirements.txt
 
-## Connecting the frontend
+uvicorn app.main:app --reload
+```
 
-The frontend prototype (`analysta.jsx`) currently talks directly to
-`window.storage` and the Claude API from the browser — that only works
-inside the Claude.ai artifact sandbox. To point a real frontend at this
-backend, replace those calls with `fetch` calls to these endpoints, store the
-JWT (e.g. in memory + an httpOnly cookie, not localStorage), and switch
-"generate insights" from a direct API call to `POST /datasets/{id}/insights`
-followed by polling.
+In another terminal:
 
-## Scaling notes
+```bash
+celery -A app.celery_app worker --loglevel=info
+```
 
-- Large files: `pandas.read_csv`/`read_excel` load the whole file into
-  memory. For very large uploads, switch to chunked reading or a tool like
-  Polars, and consider capping upload size more aggressively.
-- Multiple workers: `docker-compose up --scale worker=3` to parallelize
-  processing.
-- Rate limits: the Anthropic API call in `app/ai_insights.py` has no retry/
-  backoff logic yet — add one before relying on it at volume.
+PostgreSQL and Redis must be running locally.
+
+## Security
+
+The Anthropic API key is handled **server-side** and never exposed to the browser.
+
+The API uses JWT authentication and bcrypt password hashing, with protected user-specific dataset endpoints.
+
+## Scaling
+
+Celery workers can be scaled independently:
+
+```bash
+docker compose up --scale worker=3
+```
+
+For larger datasets and production workloads, the system can be extended with:
+
+* S3/object storage
+* Chunked dataset processing
+* Polars
+* Alembic migrations
+* API rate limiting
+* Celery retries and exponential backoff
+* Production monitoring
+
+## Current Limitations
+
+* Billing is currently mocked; no payment provider is integrated.
+* Files currently use local storage instead of S3.
+* Database initialization currently uses `create_all()` instead of Alembic migrations.
+* Pandas loads datasets into memory, so very large files require further optimization.
+* Claude API calls need production-grade retry/backoff handling.
+
+## Project Goal
+
+Analysta demonstrates how to build a modern AI application by combining **LLMs, data analysis, REST APIs, databases, asynchronous processing, authentication, and containerization** into a single backend system.
